@@ -95,7 +95,9 @@ jobs:
           EOF
           sudo install sops-v3.13.3.linux.amd64 /usr/local/bin/sops
           sudo tar -xzf age-v1.4.0-linux-amd64.tar.gz -C /usr/local/bin --strip-components 1 age/age age/age-keygen
-      - run: make up
+      # A runner has 2 CPUs in a private repository and 4 in a public one. The scheduler counts requests, and
+      # with the default ones the 10 replicas of the scaling test do not fit on 2.
+      - run: make up ARGS="--set shop.resources.requests.cpu=20m"
       - run: make e2e
       - name: Show cluster state on failure
         if: failure()

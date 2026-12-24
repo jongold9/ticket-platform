@@ -29,7 +29,7 @@ There is no CDN in this repository. The answers are made for one, see [Capacity]
 
 ## Quick start
 
-Needs Docker with about 5 GB of memory, kind, kubectl, Helm, [SOPS](https://github.com/getsops/sops) and [age](https://github.com/FiloSottile/age).
+Needs Docker with about 5 GB of memory and 4 CPUs, kind, kubectl, Helm, [SOPS](https://github.com/getsops/sops) and [age](https://github.com/FiloSottile/age).
 
 ```bash
 make up        # cluster, monitoring, shop, trained forecast
