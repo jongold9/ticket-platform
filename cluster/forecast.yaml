@@ -1,0 +1,91 @@
+# The forecast service from forecast/. Its ordinary traffic is a REPLAY of the stored page views, moved to
+# the current week (metric ticket_forecast_replay = 1), so it needs no access to the internet. Live data
+# needs the arguments --live --data /tmp/data (the root file system is read-only), the variable USER_AGENT and
+# a way out to wikimedia.org: a NetworkPolicy knows only addresses and no names, so that takes an egress proxy.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ticket-forecast
+  namespace: forecast
+spec:
+  strategy: {type: Recreate} # two forecasts at once would only confuse
+  selector:
+    matchLabels: {app: ticket-forecast}
+  template:
+    metadata:
+      labels: {app: ticket-forecast}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: forecast
+          image: ticket-platform/forecast:local
+          imagePullPolicy: Never # built and loaded by "make forecast"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          env:
+            - {name: EVENTS_URL, value: "http://shop.ticket-platform.svc/events"}
+            - {name: LEAD_MINUTES, value: "10"}
+            - {name: REQUESTS_PER_VIEW, value: "1"}
+            # Requests per visitor that reach the shop, divided by the 6 of the rule. The visitors of load/crowd
+            # send 9. Behind a CDN about 2 are left, joining and asking for the place: 0.33.
+            - {name: OPENING_SCALE, value: "1.5"}
+          ports: [{name: metrics, containerPort: 8000}]
+          readinessProbe:
+            httpGet: {path: /metrics, port: metrics}
+          livenessProbe:
+            httpGet: {path: /metrics, port: metrics}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {cpu: "1", memory: 256Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ticket-forecast
+  namespace: forecast
+spec:
+  clusterIP: None
+  selector: {app: ticket-forecast}
+  ports: [{name: metrics, port: 8000}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ticket-forecast
+  namespace: forecast
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{port: 8000}]
+      from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+          podSelector:
+            matchLabels: {app: prometheus}
+  egress:
+    - ports: [{port: 8080}]
+      to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: ticket-platform}
+          podSelector:
+            matchLabels: {app: shop}
+    - ports: [{port: 53, protocol: UDP}, {port: 53}]
+      to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}

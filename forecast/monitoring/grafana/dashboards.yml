@@ -1,0 +1,5 @@
+apiVersion: 1
+providers:
+  - name: traffic-forecast
+    options:
+      path: /etc/dashboards

@@ -1,0 +1,5 @@
+apiVersion: v2
+name: ticket-platform
+description: Ticket shop with a waiting room, scaled by load and forecast
+version: 0.1.0
+appVersion: 0.1.0

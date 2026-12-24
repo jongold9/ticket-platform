@@ -1,0 +1,6 @@
+*
+!requirements*.txt
+!trafficforecast
+!models
+!data
+**/__pycache__

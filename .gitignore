@@ -1,0 +1,5 @@
+.DS_Store
+cluster/*.agekey
+cluster/secrets.sops.yaml
+cluster/secrets.tmp
+load/results/

@@ -1,0 +1,168 @@
+rule_files: [rules.yml]
+evaluation_interval: 15s
+
+tests:
+  # 80 requests/s of load, a forecast of 700 made just now: the forecast wins.
+  - name: forecast above load
+    interval: 15s
+    input_series:
+      - {series: 'shop_http_request_duration_seconds_count{job="shop",code="200"}', values: '0+1200x20'}
+      - {series: 'up{job="shop",instance="a"}', values: '1x20'}
+      - {series: 'ticket_forecast_requests_per_second{quantile="0.9"}', values: '700x20'}
+      - {series: 'ticket_forecast_requests_per_second{quantile="0.5"}', values: '350x20'}
+      - {series: 'ticket_forecast_generated_timestamp_seconds', values: '0+15x20'}
+    promql_expr_test:
+      - {expr: ticket:wanted_requests_per_second, eval_time: 4m, exp_samples: [{labels: ticket:wanted_requests_per_second, value: 700}]}
+
+  # The real rush is bigger than forecast: the load wins.
+  - name: load above forecast
+    interval: 15s
+    input_series:
+      - {series: 'shop_http_request_duration_seconds_count{job="shop",code="200"}', values: '0+12000x20'}
+      - {series: 'shop_http_request_duration_seconds_count{job="shop",code="503"}', values: '0+3000x20'}
+      - {series: 'up{job="shop",instance="a"}', values: '1x20'}
+      - {series: 'ticket_forecast_requests_per_second{quantile="0.9"}', values: '700x20'}
+      - {series: 'ticket_forecast_generated_timestamp_seconds', values: '0+15x20'}
+    promql_expr_test:
+      - {expr: ticket:wanted_requests_per_second, eval_time: 4m, exp_samples: [{labels: ticket:wanted_requests_per_second, value: 1000}]}
+
+  - name: no forecast at all
+    interval: 15s
+    input_series:
+      - {series: 'shop_http_request_duration_seconds_count{job="shop",code="200"}', values: '0+1200x60'}
+      - {series: 'up{job="shop",instance="a"}', values: '1x60'}
+    promql_expr_test:
+      - {expr: ticket:wanted_requests_per_second, eval_time: 4m, exp_samples: [{labels: ticket:wanted_requests_per_second, value: 80}]}
+    alert_rule_test:
+      - {alertname: ForecastMissing, eval_time: 9m, exp_alerts: []}
+      - alertname: ForecastMissing
+        eval_time: 11m
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations: {summary: "No usable forecast, replicas follow the load only"}
+
+  # The exporter still answers, but its forecast was made at minute 0 and never again.
+  - name: old forecast
+    interval: 15s
+    input_series:
+      - {series: 'shop_http_request_duration_seconds_count{job="shop",code="200"}', values: '0+1200x60'}
+      - {series: 'up{job="shop",instance="a"}', values: '1x60'}
+      - {series: 'ticket_forecast_requests_per_second{quantile="0.9"}', values: '700x60'}
+      - {series: 'ticket_forecast_generated_timestamp_seconds', values: '0x60'}
+    promql_expr_test:
+      - {expr: ticket:wanted_requests_per_second, eval_time: 4m, exp_samples: [{labels: ticket:wanted_requests_per_second, value: 700}]}
+      - {expr: ticket:wanted_requests_per_second, eval_time: 6m, exp_samples: [{labels: ticket:wanted_requests_per_second, value: 80}]}
+
+  # Just started, nobody has asked for anything: zero, and not "unknown".
+  - name: no visitors
+    interval: 15s
+    input_series:
+      - {series: 'up{job="shop",instance="a"}', values: '1x20'}
+    promql_expr_test:
+      - {expr: ticket:wanted_requests_per_second, eval_time: 4m, exp_samples: [{labels: ticket:wanted_requests_per_second, value: 0}]}
+    alert_rule_test:
+      - {alertname: ShopDown, eval_time: 4m, exp_alerts: []}
+
+  # The shop is invisible: no value, although the forecast is there. The autoscaler then keeps its replicas.
+  - name: shop not seen
+    interval: 15s
+    input_series:
+      - {series: 'up{job="shop",instance="a"}', values: '0x20'}
+      - {series: 'ticket_forecast_requests_per_second{quantile="0.9"}', values: '10x20'}
+      - {series: 'ticket_forecast_generated_timestamp_seconds', values: '0+15x20'}
+    promql_expr_test:
+      - {expr: ticket:wanted_requests_per_second, eval_time: 4m, exp_samples: []}
+    alert_rule_test:
+      - alertname: ShopDown
+        eval_time: 2m
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations: {summary: "Prometheus sees no running replica"}
+
+  # 3% errors and 20% slow answers.
+  - name: budgets burn
+    interval: 1m
+    input_series:
+      - {series: 'shop_http_request_duration_seconds_count{job="shop",code="200"}', values: '0+970x90'}
+      - {series: 'shop_http_request_duration_seconds_count{job="shop",code="500"}', values: '0+30x90'}
+      - {series: 'shop_http_request_duration_seconds_bucket{job="shop",code="200",le="0.25"}', values: '0+800x90'}
+      - {series: 'up{job="shop",instance="a"}', values: '1x90'}
+    alert_rule_test:
+      - alertname: ShopErrorBudgetBurn
+        eval_time: 80m
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations: {summary: "3% of the requests fail"}
+      - alertname: ShopLatencyBudgetBurn
+        eval_time: 80m
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations: {summary: "20% of the requests take longer than 250 ms"}
+
+  # The objectives are just met. The problem that is over does not wake anybody up either.
+  - name: budgets hold
+    interval: 1m
+    input_series:
+      - {series: 'shop_http_request_duration_seconds_count{job="shop",code="200"}', values: '0+9990x90'}
+      - {series: 'shop_http_request_duration_seconds_count{job="shop",code="500"}', values: '0+10x90'}
+      - {series: 'shop_http_request_duration_seconds_bucket{job="shop",code="200",le="0.25"}', values: '0+9900x90'}
+      - {series: 'up{job="shop",instance="a"}', values: '1x90'}
+    alert_rule_test:
+      - {alertname: ShopErrorBudgetBurn, eval_time: 80m, exp_alerts: []}
+      - {alertname: ShopLatencyBudgetBurn, eval_time: 80m, exp_alerts: []}
+
+  - name: queue stuck
+    interval: 15s
+    input_series:
+      - {series: 'shop_queue_stalled_seconds{instance="a"}', values: '0+15x40'}
+    alert_rule_test:
+      - {alertname: QueueStuck, eval_time: 3m, exp_alerts: []}
+      - alertname: QueueStuck
+        eval_time: 5m
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations: {summary: "A sale has free seats and waiting buyers but has let nobody in for 5m 0s"}
+
+  - name: more than the maximum
+    interval: 15s
+    input_series:
+      - {series: 'shop_http_request_duration_seconds_count{job="shop",code="200"}', values: '0+90000x20'}
+    alert_rule_test:
+      - alertname: ShopNeedsMoreThanItMayHave
+        eval_time: 4m
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations: {summary: "6k requests/s wanted, more than the maximum number of replicas can serve"}
+
+  # 10 of 100 requests/s try to get around the queue.
+  - name: scripts
+    interval: 15s
+    input_series:
+      - {series: 'shop_http_request_duration_seconds_count{job="shop",code="200"}', values: '0+1350x40'}
+      - {series: 'shop_http_request_duration_seconds_count{job="shop",code="403"}', values: '0+150x40'}
+      - {series: 'shop_refused_total{reason="wait"}', values: '0+150x40'}
+    alert_rule_test:
+      - alertname: SuspiciousOrders
+        eval_time: 5m
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations: {summary: "10 requests/s break the rules of the sale, probably scripts"}
+
+  # A sold out event refuses many, but honest buyers cause that.
+  - name: sold out
+    interval: 15s
+    input_series:
+      - {series: 'shop_http_request_duration_seconds_count{job="shop",code="409"}', values: '0+1500x40'}
+      - {series: 'shop_refused_total{reason="sold_out"}', values: '0+1500x40'}
+    alert_rule_test:
+      - {alertname: SuspiciousOrders, eval_time: 5m, exp_alerts: []}
+
+  # Many honest refusals and a few suspicious ones, 0.8 a second: not worth a ticket.
+  - name: sold out and a few scripts
+    interval: 15s
+    input_series:
+      - {series: 'shop_http_request_duration_seconds_count{job="shop",code="409"}', values: '0+150x40'}
+      - {series: 'shop_refused_total{reason="sold_out"}', values: '0+138x40'}
+      - {series: 'shop_refused_total{reason="limit"}', values: '0+12x40'}
+    alert_rule_test:
+      - {alertname: SuspiciousOrders, eval_time: 5m, exp_alerts: []}

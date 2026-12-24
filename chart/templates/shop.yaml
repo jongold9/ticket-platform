@@ -1,0 +1,92 @@
+{{- include "checks" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop
+  labels: {app: shop}
+spec:
+  # No replicas here: the autoscaler owns the number, and an upgrade during a sale must not reset it.
+  selector:
+    matchLabels: {app: shop}
+  strategy:
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  template:
+    metadata:
+      labels: {app: shop}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app: shop}
+      containers:
+        - name: shop
+          image: "{{ .Values.image.repository }}:{{ required "image.tag is required" .Values.image.tag }}"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          env:
+            - {name: ADMIT_PER_SECOND, value: "{{ .Values.shop.admitPerSecond }}"}
+            - {name: HOLD_SECONDS, value: "{{ .Values.shop.holdSeconds }}"}
+            - {name: NETWORK_LIMIT, value: "{{ .Values.shop.networkLimit }}"}
+            - {name: CLIENT_ADDRESS_HEADER, value: "{{ .Values.shop.clientAddressHeader }}"}
+            - {name: DB_CONNECTIONS, value: "{{ .Values.shop.databaseConnections }}"}
+            - {name: GOMEMLIMIT, value: 200MiB} # collects garbage harder before the limit of the container
+          envFrom:
+            - secretRef: {name: shop} # DATABASE_URL, TOKEN_KEY
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: metrics, containerPort: 9090}
+          startupProbe:
+            httpGet: {path: /readyz, port: metrics}
+            periodSeconds: 1
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /readyz, port: metrics}
+            periodSeconds: 2
+            timeoutSeconds: 2
+          livenessProbe:
+            httpGet: {path: /healthz, port: metrics}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources: {{- toYaml .Values.shop.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop
+spec:
+  type: NodePort
+  externalTrafficPolicy: Local # keeps the address of the client, which the limit per network needs
+  selector: {app: shop}
+  ports:
+    - {name: http, port: 80, targetPort: http, nodePort: {{ .Values.shop.nodePort }}}
+---
+# One DNS record per replica, so Prometheus finds them without access to the Kubernetes API.
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop-metrics
+spec:
+  clusterIP: None
+  selector: {app: shop}
+  ports:
+    - {name: metrics, port: 9090, targetPort: metrics}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: shop
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app: shop}

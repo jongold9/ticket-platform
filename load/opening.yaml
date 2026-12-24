@@ -1,0 +1,10 @@
+# The shop for the comparison in opening.sh.
+shop:
+  clientAddressHeader: X-Forwarded-For # the load generator invents the addresses
+autoscaling:
+  scaleDownSeconds: 60 # so that every run starts with the minimum again soon
+postgres:
+  sharedBuffers: 512MB
+  resources:
+    requests: {cpu: "1", memory: 1Gi}
+    limits: {cpu: "4", memory: 1536Mi}

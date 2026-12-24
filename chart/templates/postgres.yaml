@@ -1,0 +1,82 @@
+# For local use: one instance, no backups. Production would use a managed PostgreSQL or an operator.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+data:
+  # The shop gets its own database and is not a superuser.
+  shop.sh: |
+    psql -v ON_ERROR_STOP=1 -v password="$SHOP_PASSWORD" -U postgres <<'SQL'
+    CREATE ROLE shop LOGIN PASSWORD :'password';
+    CREATE DATABASE shop OWNER shop;
+    SQL
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  labels: {app: postgres}
+spec:
+  serviceName: postgres
+  selector:
+    matchLabels: {app: postgres}
+  template:
+    metadata:
+      labels: {app: postgres}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: postgres
+          image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+          # JIT: a count over many rows loads the compiler into its connection, 20 MB that stay. With 80
+          # connections the database ran out of memory in the load test.
+          args: [-c, max_connections={{ .Values.postgres.maxConnections }}, -c, shared_buffers={{ .Values.postgres.sharedBuffers }}, -c, autovacuum_naptime=10s, -c, jit=off]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          envFrom:
+            - secretRef: {name: postgres} # POSTGRES_PASSWORD, SHOP_PASSWORD
+          ports:
+            - {name: postgres, containerPort: 5432}
+          # Over TCP: while the data directory is initialised, a temporary server answers on the socket.
+          startupProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -d, shop, -U, shop]}
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -d, shop, -U, shop]}
+            timeoutSeconds: 5
+          resources: {{- toYaml .Values.postgres.resources | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql}
+            - {name: run, mountPath: /var/run/postgresql}
+            - {name: tmp, mountPath: /tmp}
+            - {name: init, mountPath: /docker-entrypoint-initdb.d}
+      volumes:
+        - {name: run, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
+        - {name: init, configMap: {name: postgres-init}}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: {{ .Values.postgres.storage }}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  clusterIP: None
+  selector: {app: postgres}
+  ports:
+    - {name: postgres, port: 5432}

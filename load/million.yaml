@@ -1,0 +1,13 @@
+# The shop for the big sale: a million buyers, 200,000 seats in 5 minutes. See "Capacity" in the README.
+shop:
+  admitPerSecond: 1200
+  holdSeconds: 90
+  clientAddressHeader: X-Forwarded-For # the load generator invents the addresses
+autoscaling:
+  minReplicas: 10
+  maxReplicas: 10
+postgres:
+  sharedBuffers: 512MB
+  resources:
+    requests: {cpu: "1", memory: 1Gi}
+    limits: {cpu: "4", memory: 1536Mi}

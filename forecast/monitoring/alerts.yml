@@ -1,0 +1,74 @@
+groups:
+  - name: traffic-forecast
+    rules:
+      - alert: TrafficAboveForecast
+        expr: traffic_unusual_hours{direction="above"} >= 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.site }} has far more traffic than forecast"
+          description: "{{ $value }} hours in a row were more than 20% above the forecast range. Check capacity, then look for a crawler or a news event."
+
+      - alert: TrafficBelowForecast
+        expr: traffic_unusual_hours{direction="below"} >= 3
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.site }} has far less traffic than forecast"
+          description: "{{ $value }} hours in a row were more than 20% below the forecast range. Users may not reach the site."
+
+      # The model has to earn its place: compare it with forecasts that need no model.
+      # Two services can watch the same site, hence the job.
+      - alert: ForecastModelDrifted
+        expr: |
+          traffic_forecast_error_ratio_7d{forecast="model"}
+            > on (job, site) 1.4 * min by (job, site) (traffic_forecast_error_ratio_7d{forecast!="model"})
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "The model for {{ $labels.site }} has drifted"
+          description: "Its error over 7 days is {{ $value | humanizePercentage }}, over 1.4 times that of the best simple forecast. Retrain it or roll back."
+
+      - alert: ForecastModelStale
+        expr: traffic_model_age_seconds > 45 * 86400
+        labels:
+          severity: warning
+        annotations:
+          summary: "The model for {{ $labels.site }} is stale"
+          description: "Its training data ended {{ $value | humanizeDuration }} ago. The monthly training did not run or was rejected."
+
+      # New hours normally arrive about 3 hours late.
+      - alert: TrafficDataLate
+        expr: traffic_data_age_seconds > 12 * 3600
+        labels:
+          severity: warning
+        annotations:
+          summary: "No new traffic data for {{ $labels.site }}"
+          description: "The last known hour ended {{ $value | humanizeDuration }} ago. Forecasts reach 24 hours past it."
+
+      - alert: ForecastJobFailing
+        expr: increase(traffic_job_failures_total[2h]) > 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "The forecast job for {{ $labels.site }} keeps failing"
+          description: "The metrics show old values. The exporter log has the reason."
+
+      - alert: ForecastExporterDown
+        expr: absent(up{job="traffic-forecast"} == 1)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: The forecast exporter is down
+          description: Scaling has no forecast to follow.
+
+      - alert: TicketForecastMissing
+        expr: absent(ticket_forecast_requests_per_second{quantile="0.9"})
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: The ticket shop has no forecast
+          description: It was withdrawn or the service is down. Scaling follows the measured load only, so replicas come after a peak starts.

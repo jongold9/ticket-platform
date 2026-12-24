@@ -1,0 +1,6 @@
+:root { color-scheme: light dark; font: 1.1rem/1.5 system-ui, sans-serif; }
+main { max-width: 34rem; margin: 3rem auto; padding: 0 1rem; }
+#status { border-left: .25rem solid #3b7ddd; padding: .5rem 1rem; }
+article { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 1rem 0; border-bottom: 1px solid #8886; }
+p { margin: 0; }
+button, select { font: inherit; padding: .4rem 1rem; }

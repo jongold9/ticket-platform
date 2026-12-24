@@ -1,0 +1,7 @@
+-r requirements.txt
+scikit-learn==1.10.0
+# Pinned transitive dependencies
+joblib==1.6.0
+narwhals==2.31.0
+scipy==1.18.1
+threadpoolctl==3.8.0

@@ -1,0 +1,35 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: shop
+spec:
+  scaleTargetRef: {name: shop}
+  minReplicaCount: {{ .Values.autoscaling.minReplicas }}
+  maxReplicaCount: {{ .Values.autoscaling.maxReplicas }}
+  # Prometheus is down: keep at least this many, and never remove replicas blindly.
+  fallback:
+    failureThreshold: 3
+    replicas: {{ .Values.autoscaling.blindReplicas }}
+    behavior: currentReplicasIfHigher
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies: # straight to the target, so that scaling by load alone is as fast as it can be
+            - {type: Pods, value: {{ .Values.autoscaling.maxReplicas }}, periodSeconds: 15}
+        scaleDown:
+          stabilizationWindowSeconds: {{ .Values.autoscaling.scaleDownSeconds }}
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: {{ .Values.autoscaling.prometheus }}
+        # The higher of load and forecast, see monitoring/rules.yml.
+        query: ticket:wanted_requests_per_second
+        threshold: "{{ .Values.autoscaling.requestsPerSecondPerReplica }}"
+        # No value means that Prometheus does not see the shop. That is an error and not "no visitors".
+        ignoreNullValues: "false"
+    {{- range .Values.autoscaling.planned }}
+    - type: cron
+      metadata: {timezone: {{ $.Values.autoscaling.timezone | quote }}, start: {{ .start | quote }}, end: {{ .end | quote }}, desiredReplicas: {{ .replicas | quote }}}
+    {{- end }}

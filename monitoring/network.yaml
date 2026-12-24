@@ -1,0 +1,63 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-all
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dns
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - ports: [{port: 53, protocol: UDP}, {port: 53}]
+      to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus
+spec:
+  podSelector:
+    matchLabels: {app: prometheus}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{port: 9090}]
+      from:
+        - podSelector:
+            matchLabels: {app: grafana}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: keda}
+  egress:
+    - ports: [{port: 9090}]
+      to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: ticket-platform}
+          podSelector:
+            matchLabels: {app: shop}
+    - ports: [{port: 8000}]
+      to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: forecast}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: grafana
+spec:
+  podSelector:
+    matchLabels: {app: grafana}
+  policyTypes: [Egress]
+  egress:
+    - ports: [{port: 9090}]
+      to:
+        - podSelector:
+            matchLabels: {app: prometheus}

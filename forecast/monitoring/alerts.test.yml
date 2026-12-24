@@ -1,0 +1,152 @@
+# promtool test rules monitoring/alerts.test.yml
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: healthy system is quiet
+    interval: 1m
+    input_series:
+      - series: up{job="traffic-forecast", instance="exporter:8000"}
+        values: 1x180
+      - series: traffic_unusual_hours{site="a.example.com", direction="above"}
+        values: 2x180
+      - series: traffic_unusual_hours{site="a.example.com", direction="below"}
+        values: 0x180
+      - series: traffic_forecast_error_ratio_7d{site="a.example.com", forecast="model"}
+        values: 0.13x180
+      - series: traffic_forecast_error_ratio_7d{site="a.example.com", forecast="yesterday"}
+        values: 0.2x180
+      - series: traffic_forecast_error_ratio_7d{site="a.example.com", forecast="last_week"}
+        values: 0.1x180
+      - series: traffic_model_age_seconds{site="a.example.com"}
+        values: 3800000x180
+      - series: traffic_data_age_seconds{site="a.example.com"}
+        values: 14400x180
+      - series: traffic_job_failures_total{site="a.example.com"}
+        values: 0x60 1x120
+      - series: ticket_forecast_requests_per_second{job="ticket-forecast", quantile="0.9"}
+        values: 40x180
+    alert_rule_test:
+      - {eval_time: 3h, alertname: TicketForecastMissing, exp_alerts: []}
+      - {eval_time: 3h, alertname: TrafficAboveForecast, exp_alerts: []}
+      - {eval_time: 3h, alertname: TrafficBelowForecast, exp_alerts: []}
+      - {eval_time: 3h, alertname: ForecastModelDrifted, exp_alerts: []}
+      - {eval_time: 3h, alertname: ForecastModelStale, exp_alerts: []}
+      - {eval_time: 3h, alertname: TrafficDataLate, exp_alerts: []}
+      - {eval_time: 3h, alertname: ForecastJobFailing, exp_alerts: []}
+      - {eval_time: 3h, alertname: ForecastExporterDown, exp_alerts: []}
+
+  - name: traffic outside the range
+    interval: 1m
+    input_series:
+      - series: traffic_unusual_hours{site="a.example.com", direction="above"}
+        values: 3x10
+      - series: traffic_unusual_hours{site="b.example.com", direction="below"}
+        values: 4x10
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: TrafficAboveForecast
+        exp_alerts:
+          - exp_labels: {severity: warning, site: a.example.com, direction: above}
+            exp_annotations:
+              summary: a.example.com has far more traffic than forecast
+              description: 3 hours in a row were more than 20% above the forecast range. Check capacity, then look for a crawler or a news event.
+      - eval_time: 5m
+        alertname: TrafficBelowForecast
+        exp_alerts:
+          - exp_labels: {severity: critical, site: b.example.com, direction: below}
+            exp_annotations:
+              summary: b.example.com has far less traffic than forecast
+              description: 4 hours in a row were more than 20% below the forecast range. Users may not reach the site.
+
+  - name: only the site whose model is much worse than a simple forecast has drifted
+    interval: 1m
+    input_series:
+      - series: traffic_forecast_error_ratio_7d{job="one", site="a.example.com", forecast="model"}
+        values: 0.15x120
+      - series: traffic_forecast_error_ratio_7d{job="one", site="a.example.com", forecast="yesterday"}
+        values: 0.2x120
+      - series: traffic_forecast_error_ratio_7d{job="one", site="a.example.com", forecast="last_week"}
+        values: 0.1x120
+      - series: traffic_forecast_error_ratio_7d{site="b.example.com", forecast="model"}
+        values: 0.15x120
+      - series: traffic_forecast_error_ratio_7d{site="b.example.com", forecast="yesterday"}
+        values: 0.2x120
+      # The same site in another job, with a good model.
+      - series: traffic_forecast_error_ratio_7d{job="two", site="a.example.com", forecast="model"}
+        values: 0.05x120
+      - series: traffic_forecast_error_ratio_7d{job="two", site="a.example.com", forecast="yesterday"}
+        values: 0.1x120
+    alert_rule_test:
+      - {eval_time: 30m, alertname: ForecastModelDrifted, exp_alerts: []}
+      - eval_time: 90m
+        alertname: ForecastModelDrifted
+        exp_alerts:
+          - exp_labels: {severity: warning, job: one, site: a.example.com}
+            exp_annotations:
+              summary: The model for a.example.com has drifted
+              description: Its error over 7 days is 15%, over 1.4 times that of the best simple forecast. Retrain it or roll back.
+
+  - name: old model, old data, failing job
+    interval: 1m
+    input_series:
+      - series: traffic_model_age_seconds{site="a.example.com"}
+        values: 3974400x120
+      - series: traffic_data_age_seconds{site="a.example.com"}
+        values: 46800x120
+      - series: traffic_job_failures_total{site="a.example.com"}
+        values: 0+1x8 8x120
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: ForecastModelStale
+        exp_alerts:
+          - exp_labels: {severity: warning, site: a.example.com}
+            exp_annotations:
+              summary: The model for a.example.com is stale
+              description: Its training data ended 46d 0h 0m 0s ago. The monthly training did not run or was rejected.
+      - eval_time: 1h
+        alertname: TrafficDataLate
+        exp_alerts:
+          - exp_labels: {severity: warning, site: a.example.com}
+            exp_annotations:
+              summary: No new traffic data for a.example.com
+              description: The last known hour ended 13h 0m 0s ago. Forecasts reach 24 hours past it.
+      - eval_time: 1h
+        alertname: ForecastJobFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, site: a.example.com}
+            exp_annotations:
+              summary: The forecast job for a.example.com keeps failing
+              description: The metrics show old values. The exporter log has the reason.
+
+  - name: exporter down
+    interval: 1m
+    input_series:
+      - series: up{job="traffic-forecast", instance="exporter:8000"}
+        values: 0x20
+    alert_rule_test:
+      - {eval_time: 3m, alertname: ForecastExporterDown, exp_alerts: []}
+      - eval_time: 10m
+        alertname: ForecastExporterDown
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: The forecast exporter is down
+              description: Scaling has no forecast to follow.
+
+  - name: ticket forecast withdrawn after 10 minutes
+    interval: 1m
+    input_series:
+      - series: ticket_forecast_requests_per_second{job="ticket-forecast", quantile="0.9"}
+        values: 40x10 stale
+    alert_rule_test:
+      - {eval_time: 14m, alertname: TicketForecastMissing, exp_alerts: []}
+      - eval_time: 20m
+        alertname: TicketForecastMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, quantile: "0.9"}
+            exp_annotations:
+              summary: The ticket shop has no forecast
+              description: It was withdrawn or the service is down. Scaling follows the measured load only, so replicas come after a peak starts.

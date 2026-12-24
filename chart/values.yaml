@@ -1,0 +1,35 @@
+image:
+  repository: ghcr.io/jongold9/ticket-platform
+  tag: "" # required
+
+shop:
+  admitPerSecond: 50 # buyers let in from the waiting room of each event
+  holdSeconds: 300
+  networkLimit: 20
+  clientAddressHeader: "" # only if the shop cannot be reached except through a proxy that always overwrites it
+  databaseConnections: 8 # per replica
+  nodePort: 30080
+  resources:
+    requests: {cpu: 100m, memory: 192Mi} # 170 MB were measured with 4000 connections
+    limits: {cpu: 250m, memory: 256Mi} # enough for the 4000 connections that a replica accepts
+
+autoscaling:
+  minReplicas: 2
+  maxReplicas: 10
+  requestsPerSecondPerReplica: 500 # about half of what one can do, see "Capacity" in the README
+  # Without Prometheus the shop keeps what it has, but at least this many.
+  blindReplicas: 4
+  scaleDownSeconds: 300
+  # A minimum for sales that are known to be large, as cron expressions:
+  # planned: [{start: "50 9 24 12 *", end: "30 10 24 12 *", replicas: 10}]
+  planned: []
+  timezone: Etc/UTC
+  prometheus: http://prometheus.monitoring.svc:9090
+
+postgres:
+  maxConnections: 100
+  sharedBuffers: 128MB
+  storage: 2Gi
+  resources:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {cpu: "2", memory: 512Mi}

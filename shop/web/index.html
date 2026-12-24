@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Tickets</title>
+<link rel="stylesheet" href="style.css">
+<main>
+  <h1>Tickets</h1>
+  <p id="status" role="status">Loading…</p>
+  <section id="events"></section>
+  <section id="order" hidden>
+    <label>Seats <select id="quantity"><option>1<option selected>2<option>3<option>4<option>5<option>6</select></label>
+    <button id="hold">Hold seats</button>
+    <span id="held" hidden>
+      <button id="pay">Pay (demo, no card needed)</button>
+      <button id="cancel">Give the seats back</button>
+    </span>
+  </section>
+</main>
+<script type="module" src="app.js"></script>
+</html>

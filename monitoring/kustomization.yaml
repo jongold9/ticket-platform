@@ -1,0 +1,7 @@
+namespace: monitoring
+resources: [prometheus.yaml, grafana.yaml, network.yaml]
+configMapGenerator: # the names get a hash, so changed files restart the pods
+  - name: prometheus
+    files: [prometheus.yml, rules.yml]
+  - name: grafana
+    files: [grafana.ini, datasource.yml, dashboards.yml, dashboard.json]
